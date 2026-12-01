@@ -1654,6 +1654,21 @@ export type InsertCalculatorAnalytics = typeof calculatorAnalytics.$inferInsert;
 
 // Google Analytics Connections - Separate GA4 OAuth connections
 // NOTE: Sensitive OAuth tokens are stored in secureTokenService, not in database
+// Native MCP binding is separate from legacy GA website metrics and OAuth rows.
+export const ga4Connections = pgTable("ga4_connections", {
+  connectionId: uuid("connection_id").primaryKey().defaultRandom(),
+  userId: varchar("user_id").notNull().unique().references(() => users.id, { onDelete: "cascade" }),
+  generation: integer("generation").notNull().default(0),
+  status: varchar("status", { enum: ["disconnected", "active", "reauthorization_required"] })
+    .notNull().default("disconnected"),
+  provider: varchar("provider", { enum: ["google", "google_analytics"] }),
+  credentialEnvelope: text("credential_envelope"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, table => [
+  check("ga4_generation_nonnegative", sql`${table.generation} >= 0`),
+  check("ga4_active_material", sql`${table.status} <> 'active' OR (${table.credentialEnvelope} IS NOT NULL AND ${table.provider} IS NOT NULL)`),
+]);
+
 export const googleAnalyticsConnections = pgTable("google_analytics_connections", {
   id: varchar("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
   userId: varchar("user_id").notNull().references(() => users.id),

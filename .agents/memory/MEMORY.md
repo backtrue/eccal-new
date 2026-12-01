@@ -1,1 +1,3 @@
 - [GTM read security gates](gtm-read-security-gates.md) — stale eligibility must win on every exit, and canonical GTM names must exactly match IDs and ancestry.
+- [套件防火牆與驗證](package-firewall-verification.md) — 先隔離驗證鎖版安裝，避免 npm ci 在拒絕下載前先清掉工作區依賴。
+- [GA4 原生授權邊界](ga4-native-boundary.md) — 重用 ECCAL 會員授權、憑證留 ECCAL；分析查詢不可更新會員業績。

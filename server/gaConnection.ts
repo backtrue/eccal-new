@@ -11,6 +11,7 @@ import { db } from "./db";
 import { googleAnalyticsConnections } from "@shared/schema";
 import { eq } from "drizzle-orm";
 import { secureTokenService } from "./secureTokenService";
+import { validateGa4ConnectionTicket } from "./ga4ConnectionTicket";
 
 const JWT_SECRET = process.env.JWT_SECRET || 'your-super-secret-jwt-key-change-this-in-production';
 const GA_OAUTH_STATE_PURPOSE = 'ga4-account-linking';
@@ -80,6 +81,10 @@ export function setupGAConnection(app: Express) {
     }
 
     try {
+      if (req.query.ga4_ticket !== undefined &&
+          !validateGa4ConnectionTicket(req.query.ga4_ticket, req.user.id, process.env.TOKEN_ENCRYPTION_KEY)) {
+        return res.status(403).json({error:"GA4_CONNECTION_REJECTED"});
+      }
       const oauth2Client = createOAuth2Client();
       const state = createGAOAuthState(req.user.id);
       const authUrl = oauth2Client.generateAuthUrl({
@@ -156,6 +161,8 @@ export function setupGAConnection(app: Express) {
       }
 
       // Store tokens securely in secureTokenService
+      const { invalidateGa4Source } = await import("./ga4Runtime");
+      await invalidateGa4Source(userId);
       await secureTokenService.storeToken(userId, 'google_analytics', {
         accessToken: tokens.access_token || '',
         refreshToken: refreshTokenToStore || undefined,
@@ -190,9 +197,10 @@ export function setupGAConnection(app: Express) {
       }
 
       // Redirect to settings page with success message
+      await invalidateGa4Source(userId, undefined, "after", true);
       res.redirect('/settings?ga_linked=success');
     } catch (error) {
-      console.error('GA4 OAuth callback error:', error);
+      console.error('GA4 OAuth callback failed');
       res.redirect('/settings?ga_linked=error');
     }
   });
@@ -251,6 +259,8 @@ export function setupGAConnection(app: Express) {
       }
 
       // Delete tokens from secure storage
+      const { invalidateGa4Source } = await import("./ga4Runtime");
+      await invalidateGa4Source(req.user.id);
       await secureTokenService.deleteToken(req.user.id, 'google_analytics');
 
       // Delete metadata from database
@@ -258,6 +268,7 @@ export function setupGAConnection(app: Express) {
         .delete(googleAnalyticsConnections)
         .where(eq(googleAnalyticsConnections.userId, req.user.id));
 
+      await invalidateGa4Source(req.user.id, undefined, "after");
       console.log(`🗑️ Disconnected GA4 account for user ${req.user.id}`);
 
       res.json({ 

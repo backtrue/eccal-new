@@ -309,6 +309,28 @@ export class SecureTokenService {
   }
 
   /**
+   * Native Analytics import: persistent rows only, authenticated decryption only.
+   * Do not use legacy plaintext fallback or a cache-only OAuth success.
+   */
+  async getPersistedAnalyticsToken(
+    userId: string, provider: 'google' | 'google_analytics',
+  ): Promise<TokenData | null> {
+    const row = await this.persistence.findToken(userId, provider);
+    if (!row) return null;
+    try {
+      return {
+        userId, provider,
+        accessToken: decrypt(row.accessToken),
+        refreshToken: row.refreshToken ? decrypt(row.refreshToken) : undefined,
+        expiresAt: row.expiresAt ?? undefined,
+      };
+    } catch {
+      // Never reinterpret ciphertext or expose a cryptographic error to callers.
+      throw new Error("GA4_CREDENTIAL_INVALID");
+    }
+  }
+
+  /**
    * 清理過期 tokens（只從內存清理，數據庫中的過期 token 仍然保留用於刷新）
    */
   private cleanupExpiredTokens(): void {

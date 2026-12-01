@@ -6,3 +6,18 @@ id = "Actxs4fCtrLusT0TY8pnk"
 uri = "file://fabe-eccal-sync-guide.md"
 type = "text"
 title = "Fabe × ECCAL 同步整合指南（最新版）"
+logical_id = "7aa9a8be-7c30-4520-82a8-e23bde413b6f"
+
+[[outputs]]
+id = "zP-IEamQsN6iWewV3Tt8c"
+uri = "file://docs/GA4_NATIVE_DEVELOPMENT_REVIEW.md"
+type = "text"
+title = "GA4 原生整合開發審閱紀錄"
+description = "雙端契約、151／510 項測試結果、真實 Google 驗證卡點及待設定項目；未部署、不含憑證。"
+logical_id = "e6ffbf65-41a1-430a-a5a5-3198fe43f779"
+content_hash = "sha256:3306882b4260f072f3f8d19732ab9f41e6a1eab874035e6a45536ddd6545b1c6"
+size = 10678
+mtime_ms = 1796131679836
+storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:629e49c6-8dc3-42cd-b86c-d35b18e038dd/e6ffbf65-41a1-430a-a5a5-3198fe43f779/9d73781c-76fb-4957-b726-3e1f088413f6"
+storage_version_token = "1796131710809250"
+content_type = "text/markdown"

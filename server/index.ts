@@ -11,6 +11,7 @@ import { setupVoiceEmailRoutes } from './voiceEmailRoutes';
 import { setupVoiceLineRoutes } from './voiceLineRoutes';
 import { setupVoiceLoginRoutes } from './voiceLoginRoutes';
 import { setupGscRoutes } from './gscRoutes';
+import { setupGa4Routes } from './ga4Routes';
 import { setupGtmRoutes, verifyGtmBrowserJwt } from './gtmRoutes';
 import { createGtmCredentialService } from './gtmCredentialService';
 import { createGtmOAuthService, createGtmUpstreamTransport } from './gtmOAuth';
@@ -25,6 +26,7 @@ setupVoiceEmailRoutes(app);
 setupVoiceLineRoutes(app);
 setupVoiceQuotaRoutes(app);
 setupGscRoutes(app);
+setupGa4Routes(app);
 setupGtmRoutes(app, {
   getCallerToken: () => process.env.THINKWITHBLACK_GTM_SERVICE_TOKEN,
   verifyBrowserJwt: (token) => {

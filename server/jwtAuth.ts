@@ -230,12 +230,15 @@ export function setupJWTGoogleAuth(app: Express) {
 
       // 安全地儲存 OAuth tokens 到記憶體快取
       if (user && accessToken) {
+        const { invalidateGa4Source } = await import("./ga4Runtime");
+        await invalidateGa4Source(user.id, "google");
         const { secureTokenService } = await import('./secureTokenService');
         await secureTokenService.storeToken(profile.id, 'google', {
           accessToken,
           refreshToken: refreshToken || undefined,
           expiresAt: new Date(Date.now() + 3600000), // 1小時後過期
         });
+        await invalidateGa4Source(user.id, "google", "after");
         console.log(`✅ OAuth tokens securely stored for user ${profile.id}`);
       }
 
