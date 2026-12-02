@@ -234,6 +234,27 @@ test("alpha ineligibility never triggers event-report fallback",async()=>{
   assert.ok(!rejected.requests.some(u=>u.includes("v1beta/properties/123:runReport")));
   assert.equal(rejected.c.status,"active"); // Grant remains valid; this resource's alpha capability was rejected.
 });
+test("empty Google advertising reports preserve omitted fields and reject unlabelled values",async()=>{
+  const metadata={section:"SECTION_ADVERTISING",timeZone:"Asia/Taipei",currencyCode:"USD"};
+  const empty={metadata,propertyQuota:{tokensPerDay:{consumed:1,remaining:9999}},kind:"analyticsData#runReport"};
+  const report={dateRanges:[{startDate:"7daysAgo",endDate:"yesterday"}],
+    metrics:[{name:"allConversionsByConversionDate"}],conversionSpec:{conversionActions:[],attributionModel:"DATA_DRIVEN"}};
+  for(const raw of [empty,{...empty,metricHeaders:[],rows:[],rowCount:0}]){
+    const h=harness();h.setRequest(url=>url.endsWith(":runReport")?raw:{name:"properties/123"});
+    const result=await h.service.read("run-conversions-report",{...query(),report});
+    assert.deepEqual(result.data,raw);
+    assert.equal(Object.hasOwn(result.data,"rowCount"),Object.hasOwn(raw,"rowCount"));
+    assert.equal(Object.hasOwn(result.data,"metricHeaders"),Object.hasOwn(raw,"metricHeaders"));
+    assert.equal(h.requests.filter(url=>url.endsWith(":runReport")).length,1);
+  }
+  for(const raw of [{...empty,rowCount:1},{...empty,rows:[{metricValues:[{value:"1"}]}]},
+    {...empty,metricHeaders:null},{...empty,metadata:{section:"SECTION_REPORTING"}}]){
+    const h=harness();h.setRequest(url=>url.endsWith(":runReport")?raw:{name:"properties/123"});
+    await assert.rejects(h.service.read("run-conversions-report",{...query(),report}),/GA4_INVALID_RESPONSE/);
+  }
+  assert.throws(()=>projectGa4Response("run-report",empty,"properties/123",credential),/GA4_INVALID_RESPONSE/);
+});
+
 test("conversion metrics alone use alpha reporting and still require the advertising section",async()=>{
   const h=harness();
   const report={metrics:[{name:"allConversionsByInteractionDate"}]};

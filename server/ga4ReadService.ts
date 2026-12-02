@@ -91,6 +91,13 @@ function validateTable(data: Record<string, any>) {
 const TABLE_KEYS = ["dimensionHeaders", "metricHeaders", "rows", "totals", "maximums", "minimums",
   "rowCount", "metadata", "propertyQuota", "kind", "nextPageToken"];
 
+function isEmptyConversionReport(data: Record<string, any>): boolean {
+  return data.metadata?.section === "SECTION_ADVERTISING" &&
+    ["dimensionHeaders", "metricHeaders", "rows", "totals", "maximums", "minimums"].every(key =>
+      data[key] === undefined || (Array.isArray(data[key]) && data[key].length === 0)) &&
+    (data.rowCount === undefined || data.rowCount === 0);
+}
+
 export function projectGa4Response(op: Ga4Operation, raw: Record<string, any>, property: string | undefined,
   credential: Ga4Credential) {
   rejectSecrets(raw, credential);
@@ -135,7 +142,8 @@ export function projectGa4Response(op: Ga4Operation, raw: Record<string, any>, p
         funnelVisualization: pick(raw.funnelVisualization, TABLE_KEYS) }; break;
     default:
       validateTable(raw);
-      if (!Array.isArray(raw.metricHeaders)) invalid();
+      if (!Array.isArray(raw.metricHeaders) &&
+          !(op === "run-conversions-report" && isEmptyConversionReport(raw))) invalid();
       if (op === "run-conversions-report" && raw.metadata?.section !== "SECTION_ADVERTISING") {
         throw new Ga4Error("GA4_CONVERSIONS_NOT_AVAILABLE", 403);
       }
@@ -274,7 +282,8 @@ export function createGa4ReadService(d: { repository: Ga4Repository; google: Goo
       }
       const raw = await request(url, report);
       const data = projectGa4Response(op, raw, property, credential);
-      if (report && op !== "run-funnel-report") {
+      if (report && op !== "run-funnel-report" &&
+          !(op === "run-conversions-report" && isEmptyConversionReport(data))) {
         const expected = (report.metrics as Record<string, unknown>[])
           .filter(m => m.invisible !== true).map(m => m.name);
         const actual = data.metricHeaders.map((h: Record<string, unknown>) => h.name);
