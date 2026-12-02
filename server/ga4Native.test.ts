@@ -22,7 +22,7 @@ const table = () => ({metricHeaders:[{name:"activeUsers",type:"TYPE_INTEGER"}],
   propertyQuota:{tokensPerDay:{consumed:1,remaining:10}}});
 function harness() {
   const c: Ga4Connection = {userId,connectionId,generation:1,status:"active",provider:"google_analytics",envelope:"synthetic"};
-  let imports = 0, refreshes = 0, requests: string[] = [];
+  let imports = 0, refreshes = 0, sourceReads = 0, requests: string[] = [];
   let stored = {...credential};
   let onRequest: ((url:string, report?:Record<string, unknown>) => any) | undefined;
   const repo: Ga4Repository = {
@@ -53,11 +53,12 @@ function harness() {
       return {name:"properties/123",timeZone:"Asia/Taipei",currencyCode:"TWD"};
     },
   };
-  const service=createGa4ReadService({repository:repo,google,readSource:async()=>({
-    provider:"google_analytics",expectedSubject:credential.subject,token:{...credential,expiresAt:new Date(credential.expiresAt)},
-  })});
+  const service=createGa4ReadService({repository:repo,google,readSource:async()=>{
+    sourceReads++;return {provider:"google_analytics",expectedSubject:credential.subject,
+      token:{...credential,expiresAt:new Date(credential.expiresAt)}};
+  }});
   return {c,repo,google,service,requests,get imports(){return imports;},get refreshes(){return refreshes;},
-    setRequest(fn:typeof onRequest){onRequest=fn;}};
+    get sourceReads(){return sourceReads;},setRequest(fn:typeof onRequest){onRequest=fn;}};
 }
 
 test("all nine analytical operations use exact documented versions and preserve semantics", async () => {
@@ -107,6 +108,71 @@ test("collection continuation tokens and annotation filters reach the identical 
     assert.equal(result.pagination.nextPageToken,"synthetic-last-page");
     assert.equal(result.pagination.automatic,false);
   }
+});
+test("all three management collections return two ordered pages without gaps or duplicates",async()=>{
+  for(const op of ["list-properties","list-google-ads-links","list-annotations"] as const){
+    const h=harness(),collection=op==="list-properties"?"accountSummaries":
+      op==="list-annotations"?"reportingDataAnnotations":"googleAdsLinks";
+    const filter='title:"Synthetic note"',token="synthetic-page-two+/==";
+    const item=(id:number)=>collection==="accountSummaries"?
+      {name:`accountSummaries/${id}`,account:`accounts/${id}`,propertySummaries:[{property:`properties/${100+id}`}]}:
+      {name:`properties/123/${collection}/${id}`};
+    let pages=0;
+    h.setRequest(url=>{
+      const target=new URL(url);
+      if(target.pathname==="/v1beta/properties/123")return {name:"properties/123",timeZone:"Asia/Taipei"};
+      assert.equal(target.searchParams.get("pageSize"),"1");
+      assert.equal(target.searchParams.get("filter"),op==="list-annotations"?filter:null);
+      assert.equal(target.searchParams.get("pageToken"),pages===0?null:token);
+      assert.ok(pages<2);
+      return pages++===0?{[collection]:[item(8)],nextPageToken:token}:{[collection]:[item(9)]};
+    });
+    const {propertyId:_property,...base}=query();
+    const q={...base,...(op==="list-properties"?{}:{propertyId:"123"}),pageSize:1,
+      ...(op==="list-annotations"?{filter}:{})};
+    const first:any=await h.service.read(op,q);
+    assert.equal(first.pagination.nextPageToken,token);
+    const second:any=await h.service.read(op,{...q,pageToken:first.pagination.nextPageToken});
+    assert.equal(second.pagination.nextPageToken,null);
+    const names=[...first.data[collection],...second.data[collection]].map(row=>row.name);
+    assert.deepEqual(names,[item(8).name,item(9).name]);
+    assert.equal(new Set(names).size,2);assert.equal(pages,2);
+  }
+});
+
+test("active native bindings validate their envelope before returning connection success",async()=>{
+  const h=harness();let decrypts=0;
+  h.repo.decrypt=()=>{decrypts++;throw new Ga4Error("GA4_CREDENTIAL_INVALID",409);};
+  const status=await h.service.status(userId,deadline());
+  assert.equal(status.status,"reauthorization_required");assert.equal(status.generation,2);
+  assert.equal(h.c.provider,"google_analytics");assert.equal(decrypts,1);assert.equal(h.imports,0);
+  assert.equal(h.sourceReads,0);
+  assert.equal((await h.service.status(userId,deadline())).status,"reauthorization_required");
+  assert.equal(decrypts,1);assert.equal(h.imports,0);
+  assert.equal(h.sourceReads,0);
+});
+
+test("native status and begin expose reauthorization for an active corrupt envelope",async()=>{
+  const h=harness(),app=express(),caller="synthetic-native-status-service-token-at-least-32-bytes";
+  h.repo.decrypt=()=>{throw new Ga4Error("GA4_CREDENTIAL_INVALID",409);};
+  app.use("/api/ga4/internal",createGa4Router({getCallerToken:()=>caller,
+    getUser:async id=>({id}),getMembership:async id=>({user_id:id}),load:async()=>h.service,
+    issueConnectionUrl:id=>createGa4ConnectionUrl(id,"synthetic-native-status-key-at-least-32-bytes")}));
+  const server=app.listen(0,"127.0.0.1");await once(server,"listening");
+  const address=server.address() as {port:number};
+  try{
+    for(const op of ["connection-status","begin-connection"]){
+      const response=await fetch(`http://127.0.0.1:${address.port}/api/ga4/internal/${op}`,{
+        method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${caller}`},
+        body:JSON.stringify({userId,deadline:deadline()})});
+      assert.equal(response.status,200);
+      const body:any=await response.json();assert.equal(body.status,"reauthorization_required");
+      assert.equal(body.generation,2);assert.equal(body.connectionId,connectionId);
+      if(op==="begin-connection")assert.equal(new URL(body.connectionUrl).pathname,"/api/auth/google-analytics");
+    }
+    assert.equal(h.imports,0);assert.equal(h.requests.length,0);
+    assert.equal(h.sourceReads,0);
+  }finally{server.close();await once(server,"close");}
 });
 
 test("old valid authorization is adopted once, with no forced OAuth or main-account fallback",async()=>{
@@ -168,11 +234,24 @@ test("alpha ineligibility never triggers event-report fallback",async()=>{
   assert.ok(!rejected.requests.some(u=>u.includes("v1beta/properties/123:runReport")));
   assert.equal(rejected.c.status,"active"); // Grant remains valid; this resource's alpha capability was rejected.
 });
+test("conversion metrics alone use alpha reporting and still require the advertising section",async()=>{
+  const h=harness();
+  const report={metrics:[{name:"allConversionsByInteractionDate"}]};
+  const result:any=await h.service.read("run-conversions-report",{...query(),report});
+  assert.equal(result.data.metadata.section,"SECTION_ADVERTISING");
+  assert.equal(result.data.metricHeaders[0].name,"allConversionsByInteractionDate");
+  assert.ok(h.requests.some(u=>u.endsWith("v1alpha/properties/123:runReport")));
+  const ordinary=harness();
+  ordinary.setRequest(url=>url.includes(":runReport")?table():{name:"properties/123"});
+  await assert.rejects(ordinary.service.read("run-conversions-report",{...query(),report:{
+    metrics:[{name:"eventCount"}]}}),/GA4_CONVERSIONS_NOT_AVAILABLE/);
+  assert.equal(ordinary.requests.filter(u=>u.includes(":runReport")).length,1);
+});
 test("realtime and funnel reject historical/report-incompatible fields",()=>{
   assert.throws(()=>validateGa4Report("run-realtime-report",{metrics:[{name:"activeUsers"}],dateRanges:[]}),/GA4_INVALID_QUERY/);
   assert.throws(()=>validateGa4Report("run-realtime-report",{metrics:[{name:"activeUsers"}],offset:"1"}),/GA4_INVALID_QUERY/);
   assert.throws(()=>validateGa4Report("run-funnel-report",{metrics:[{name:"activeUsers"}]}),/GA4_INVALID_QUERY/);
-  assert.throws(()=>validateGa4Report("run-conversions-report",{metrics:[{name:"eventCount"}]}),/GA4_INVALID_QUERY/);
+  assert.throws(()=>validateGa4Report("run-conversions-report",{metrics:[{name:"eventCount"}],conversionSpec:"invalid"}),/GA4_INVALID_QUERY/);
 });
 test("missing data stays missing; response types, threshold and sampling are retained",()=>{
   const noRows={metricHeaders:[{name:"activeUsers",type:"TYPE_INTEGER"}]};

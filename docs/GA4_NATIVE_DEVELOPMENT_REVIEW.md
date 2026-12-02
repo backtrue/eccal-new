@@ -1,20 +1,12 @@
-# GA4 原生唯讀整合：開發審閱紀錄
+# GA4 原生唯讀整合：開發與驗證紀錄
 
-## 狀態與邊界
+查核日期：2026-12-02，Asia/Taipei
 
-這是 ECCAL 與 backtrue/thinkwithblack-mcp 的待審閱開發版本，**不是已上線功能**。
-沒有合併主分支、推送遠端、發布、部署、套用 ECCAL schema，或異動任何正式會員資料。
-沒有執行完整網站啟動流程，避免在開發／正式資料庫隔離尚未確認時觸發既有背景工作。
-沒有存取真實會員 Google Analytics 資料；下列 Google 回應均為合成資料。
+## 版本與發布狀態
 
-實作開始時 ECCAL 為 `codex/thinkwithblack-mcp-auth`，
-HEAD `11f11ef6b884af6d994679f4ed14f704d3dc1dc1`，工作樹乾淨。
-MCP 由既有合法連線取得，基底為 main
-`6ae2e1d709971bf0018ac1e1afa4c4a9762ce863`，
-本機開發分支為 `codex/ga4-native-read`，
-工作副本在 `.local/checkouts/thinkwithblack-mcp`。
-MCP 本機審閱提交：`a9f4ee6a80c85d59dff590d4bd5e33a459bc7d5e`（未推送）。
-ECCAL 保留原工作分支的未提交變更，供工作區差異審閱；未強制修改 Replit 管理的 Git 分支或索引。
+ECCAL 使用既有 codex/thinkwithblack-mcp-auth 分支，原始 GA4 實作基準為 83621e7fd212e95032b90cfa2f3a66fc6c1c6965；MCP 原始實作為 codex/ga4-native-read 的 a9f4ee6a80c85d59dff590d4bd5e33a459bc7d5e，已自 Replit 建立完整 Git bundle 並推送 GitHub 保全
+
+本輪完成本機修訂與雙端驗證，正式發布版本、服務設定、資料表套用及真實 Google 讀取以部署收據與實際讀回為準。模擬 Google 測試、私人 PostgreSQL 交易與正式 Google 查詢分開記錄
 
 ## 接受的十一項功能
 
@@ -35,143 +27,70 @@ ECCAL 保留原工作分支的未提交變更，供工作區差異審閱；未�
 內部路由統一位於 `/api/ga4/internal/`，使用 GA4 專屬 service bearer。
 路由在一般請求記錄流程之前攔截，錯誤回應僅包含固定安全代碼。
 
-## 兩端契約與身份
+## 身分、授權與資料語意
 
-MCP 使用既有已驗證請求的 ECCAL 會員身分；每次檢查
-`thinkwithblack.use`、`thinkwithblack.ga4.read` 及既有會員狀態。
-公開輸入不接受 userId、generation、deadline、Google token、base URL 或自訂 Authorization。
-新的一般連線授權包含 GA4 scope；既有 MCP token 若未授與此 scope，需由會員確認新的 MCP scope。
-這與 Google Analytics 是否必須重新授權是兩件事。
+內部入口統一為 POST /api/ga4/internal/，使用 GA4 專用 service bearer。會員 ID 由 MCP 已驗證登入上下文取得，ECCAL 再核對會員與連線；Google access／refresh token 與 client secret 保存在 ECCAL
 
-狀態請求包含 `userId` 與共用 45 秒 `deadline`。
-查詢另外包含 `connectionId`、`generation`；依操作傳入
-`propertyId`、`pageSize`、`pageToken`、`filter` 或官方 camelCase `report`。
-ECCAL 回傳可供 MCP 比對的會員、連線、版本、操作及資源識別。
-MCP 對外結果不公開會員 ID、generation 或憑證。
+有效的既有 Analytics grant 可由本人持久化 OAuth 紀錄匯入，採認證解密，核對 Google client、實際 scope 與 subject。已指定獨立 GA 帳號時，固定使用該來源；該來源失效時回報重新授權狀態
 
-資料回應保留 Google 的 `data`、`pagination`、擷取時間；
-`property_context` 另標示 Admin 回傳的資源預設時區／幣別，
-不取代報表自身 metadata（例如請求指定不同幣別）。
-分頁不自動追蹤；一般報表的 offset/limit 使用十進位字串。
-指標值保留字串，指標型態、抽樣、門檻與 property quota 不被重算或省略。
-資料缺少時不補零；報表指標不符原請求或 conversion section 不符時拒絕結果。
+原生 active binding 在回報連線成功前驗證 credential envelope；認證解密失敗時，保存 reauthorization_required、新 generation 與清空 envelope 的狀態。begin-connection 提供會員綁定的重新授權入口，保留所選 provider
 
-## 授權重用與安全
+GA4 來源憑證保存或刪除失敗時，恢復先前快取並傳回固定錯誤。google_analytics 的一般、狀態頁、OAuth callback 與 native 讀取路徑皆採持久層認證解密；損壞 access／refresh 密文時，狀態與 callback 沿失敗分支回應
 
-- 從本人持久化、經驗證解密的既有 Analytics OAuth 記錄匯入。
-  指定過獨立 GA 帳號時，不因缺 token、查詢失敗或解除連線而改用主 Google 帳號。
-- 首次採用／refresh 均核對 Google OAuth client、實際 scope 與 Google subject。
-  Data API 依官方 discovery 接受 analytics.readonly 或既有 analytics scope；
-  不把僅有 analytics.edit 誤判為 Data API 讀取權限。各 Admin endpoint 權限仍由 Google 實際檢查。
-  沒有儲存 expiry 但實際仍有效的 grant，不強迫重新 consent。
-  access token 已失效但 refresh grant 仍有效時，先更新同一帳號；查詢遇 401 最多恢復一次。
-- Native 憑證獨立加密，AAD 綁定會員、connection ID、OAuth client 與 generation。
-  所有 Google access/refresh token 與 client secret 均留在 ECCAL。
-- 授權入口包含五分鐘的加密會員 handoff，不包含 Google 憑證，也不能用來登入。
-  既有 GA 入口必須已有登入，且該會員必須符合 handoff。
-  callback 沿用原有簽章 state 與登入會員比對。
-- 既有來源更新／解除連線，先使 native binding 失效並阻擋匯入，
-  完成來源變更後才允許重新讀取；指定來源不默默變更。
-- Google 查詢前驗證當前 property 存取權，結果釋出前重新檢查資料庫 connection/generation。
-  成功、HTTP 失敗、transport 錯誤、解析／schema 錯誤等出口皆以最後的 eligibility 為準。
-  MCP 收到結果後再次比對當前連線版本。
-- 新的讀取服務直接呼叫固定 Google 唯讀 API；
-  不呼叫會更新會員業績的既有電商報表處理，也不改會員等級、計費或 GSC 路由行為。
+Native 憑證獨立加密，AAD 綁定會員、connection ID、Google client 與 generation。來源變更先使舊 generation 失效，完成變更後才允許採用新來源；查詢釋出前核對當下 connection 與 generation，成功及失敗出口均執行此檢查
 
-轉換動作來自 alpha metadata 的 conversions，不是 key events。
-轉換報表必須有 conversionSpec，且回應 metadata.section 必須是 SECTION_ADVERTISING。
-漏斗使用真正的 alpha funnel；即時使用 minuteRanges，不接受歷史 dateRanges/offset。
-Google 拒絕權限、配額、API 開啟或 alpha 資格時回報安全錯誤，不改跑一般事件報表。
+報表直接呼叫固定 Google 唯讀 API，沿用原始日期、篩選、排序、幣別與欄位語意。指標維持字串，rowCount 與本頁 rows 分開處理；headers 順序、metadata.timeZone、currencyCode、抽樣、門檻與 quota 隨資料保留。空資料與實際零值維持 Google 回應，會員業績資料由既有網站流程管理
 
-## 實際驗證紀錄
+三種管理列表保留 nextPageToken，後續頁沿用原條件；一般報表 offset／limit 使用十進位字串，即時報表使用 minuteRanges，漏斗保留 funnelTable 與 funnelVisualization
 
-### 合成 Google 資料與雙端契約
+轉換報表使用 alpha runReport，支援 Google 轉換專用 metrics 或 conversionSpec，動作 ID 來自 alpha metadata 的 conversions；回應須為 metadata.section=SECTION_ADVERTISING。權限、資格或欄位問題依上游實際錯誤呈現。[Google 轉換報表指南](https://developers.google.com/analytics/devguides/reporting/data/v1/conversions-api-basics)
 
-**ECCAL：151 項通過、0 失敗、0 跳過；TypeScript 檢查通過。**
-另完成 server/index.ts 的 esbuild backend bundle 檢查；僅編譯，沒有執行產物或啟動網站。
+## 本輪本機驗證
 
-範圍包含 GA4 新測試、真正 MCP 處理器經 HTTP 呼叫 ECCAL 路由的雙端測試，
-以及既有 GSC credential／OAuth／query／route 回歸。
-核對十一個處理器、scope、舊 grant 重用、會員綁定 handoff、帳號固定、
-跨會員拒絕、舊 generation 在成功及失敗路徑被拒、分頁、alpha 轉換、
-即時／漏斗語意、原始型態／時區／幣別／抽樣／門檻／配額，
-以及憑證欄位／回應中回音／錯誤內容不外洩。
+ECCAL：172 項通過、0 失敗、0 跳過，包含九個測試檔與真正 MCP handlers 經 HTTP 呼叫 ECCAL router；TypeScript 與完整前後端 build exit 0
 
-**MCP：510 項通過、0 失敗；TypeScript 與 registry/context contract 檢查通過。**
+測試包含跨會員隔離、缺 scope、connection／generation 拒絕、舊授權匯入與 refresh、固定 subject、憑證故障、原生與既有狀態／callback HTTP 路徑、原生損壞 envelope 的重新授權、三種管理列表連續兩頁的完整集合／順序／無重複／條件一致、報表保真、即時／漏斗與 alpha 轉換資格拒絕
 
-範圍為 GA4、GSC client/tools、OAuth state/flow、ECCAL client，
-以及 marketing dependency、entry runtime、runtime 指引。
-GA4 routing、連線指引與需要分析資料的方法已改用本次 native tools；
-其他外部來源保持原設定。
+私人 PostgreSQL 測試使用 Unix socket 與合成會員，直接讀 migrations/0006_ga4_native_read.sql 建表，驗證實際約束、加密、隔離、舊結果拒絕、損壞 envelope 狀態保存與並行 refresh。測試結束停止 cluster 並清除目錄
 
-### 本機真實 PostgreSQL、合成會員／Google 資料
+MCP：53 個測試檔、2530 項 Vitest 與 46 項 Python 檢查通過；scope、sources、TypeScript、secret scan、Worker dry-run build 皆 exit 0
 
-使用新建、私人 Unix socket、**沒有 TCP listener** 的 PostgreSQL 16 暫存 cluster。
-連線參數全部明確指定，不使用 DATABASE_URL 或既有 PG 憑證。
-測試結束已停止 cluster 並刪除資料目錄。
+兩端原始輸出、命令、實際 source SHA-256 與獨立驗收收據保存於本次發布證據目錄，正式狀態與本機驗證分列
 
-六項子測試通過：資料庫約束與加密、跨會員 connection 拒絕、
-連線變更後拒收 in-flight 成功／transport 錯誤／不合法回應，
-以及並行過期 token 查詢只 refresh 一次、固定原 Google subject。
-這是真實資料庫交易驗證，**不是 Google 真實資料驗證**。
+## 可重跑命令
 
-### 真實 Google 資料：未執行
-
-沒有可確認屬於本次使用者、且已授權用於本次驗證的 Google 帳戶／GA4 property。
-因此未代查任何會員資料，也未聲稱確認實際 alpha 資格、API 啟用狀態、真實報表數值或 live quota。
-登入後的網站 UI、完整網站啟動與實際 OAuth 瀏覽器往返未驗證。
-
-## 可重跑指令
-
-ECCAL：
+先在 ECCAL 工作副本的 .local/checkouts/thinkwithblack-mcp 準備對應版本 companion checkout，並提供本機 PostgreSQL executables
 
 ```sh
-node --import tsx --test server/ga4Native.test.ts server/ga4Pair.test.ts server/ga4Postgres.test.ts server/gscCredentialService.test.ts server/gscOAuth.test.ts server/gscQueryService.test.ts server/gscRoutes.test.ts
-npx tsc --noEmit --pretty false
+DATABASE_URL='postgresql://ga4_synthetic:synthetic@127.0.0.1:1/ga4_tests' TOKEN_ENCRYPTION_KEY='synthetic-ga4-persistence-key-at-least-32-bytes' node --import tsx --test server/ga4Native.test.ts server/ga4SourcePersistence.test.ts server/ga4Pair.test.ts server/ga4Postgres.test.ts server/googleTokenCompatibility.test.ts server/gscCredentialService.test.ts server/gscOAuth.test.ts server/gscQueryService.test.ts server/gscRoutes.test.ts
+./node_modules/.bin/tsc --noEmit --pretty false
+npm run build
 ```
 
-ga4Pair.test.ts 需要 companion 本機工作副本；缺少時會明確跳過。
-ga4Postgres.test.ts 需要本機 PostgreSQL executables；缺少時也會明確跳過。
-本次兩者均實際執行，沒有跳過。
-不要以現有 DATABASE_URL 代替本機私人測試 cluster。
+來源憑證測試使用明確合成 DATABASE_URL 與注入儲存層；私人 PostgreSQL 測試自行建立 cluster。缺少 companion 或 PostgreSQL executables 時，測試會標記跳過，完成驗收須讀回 0 skip
 
 MCP：
 
 ```sh
+npm ci
+npm run verify:scope
+npm run verify:sources
 npm run typecheck
-npx vitest run test/ga4-native.test.ts test/gsc-client.test.ts test/gsc-tools.test.ts test/oauth-state.test.ts test/oauth.test.ts test/eccal-client.test.ts test/marketing-mcp-dependencies.test.ts test/marketing-entry-runtime.test.ts test/marketing-runtime.test.ts
+npm test
+npm run security:scan
+npm run build
 ```
 
-### 工具鏈限制
+## 安裝與部署前置
 
-兩個 repo 原有 lockfile 的 Vite 版本遭套件安全防火牆拒絕，原始 npm ci 未成功。
-驗證改用隔離工具鏈；MCP 保留 Vitest 4.1.10，搭配安全政策允許的 Vite 8.4.0／Node 22。
-ECCAL 使用獨立安裝的相容套件完成測試與型別檢查，本機依賴也已恢復。
-**沒有修改兩個 repo 的 package.json 或 package-lock.json；
-上述結果不等於原 lockfile 已能乾淨重現安裝。**
-測試工具及 companion checkout 留在忽略的 .local，不納入發布內容。
+MCP 原 lockfile 的隔離 npm ci exit 0。ECCAL 原 lockfile 有一個指向 Replit 內部 package-firewall 的 Stripe tarball URL，在本機回傳 DNS ENOTFOUND；本輪將該下載位址改為官方 npm registry，所有 package version 與 integrity 維持原值，乾淨 npm ci exit 0。本輪 ECCAL 驗證沿用此乾淨安裝的依賴
 
-## 尚待設定／確認
+正式部署前需核對：
 
-1. ECCAL 開發環境：已透過 secret 存在性介面確認
-   GOOGLE_CLIENT_ID、GOOGLE_CLIENT_SECRET、TOKEN_ENCRYPTION_KEY 存在；
-   THINKWITHBLACK_GA4_SERVICE_TOKEN 不存在。沒有讀取或輸出任何值。
-   這不是 production deployment secret 的查核結論。
-2. MCP Worker：需 ECCAL_GA4_SERVICE_TOKEN，與 ECCAL 專屬 GA4 caller secret 相符；
-   未查核遠端 Worker 實際設定。
-3. shared/schema.ts 已定義 ga4_connections；未在 ECCAL 開發／正式 DB 套用。
-   套用前先確認目標確實是可異動的開發資料庫，不能盲目 db:push。
-4. 有舊 MCP token 且 scope 不含 GA4 時，需要新的 MCP consent；
-   不代表有效 Google Analytics grant 也必須重授權。
-5. 真實驗證需先確認帳戶及 property 屬於本次使用者，並取得本次驗證授權。
-   若 Google 未開放 alpha 資格，預期應驗證「如實拒絕」，而非尋找替代事件數字。
+1. ECCAL 的 THINKWITHBLACK_GA4_SERVICE_TOKEN 與 MCP 的 ECCAL_GA4_SERVICE_TOKEN 配對
+2. ECCAL 既有 GOOGLE_CLIENT_ID、GOOGLE_CLIENT_SECRET、TOKEN_ENCRYPTION_KEY 與 JWT_SECRET
+3. 正式 ga4_connections 表與 migrations/0006_ga4_native_read.sql 的欄位及約束一致
+4. MCP 使用者已授與 thinkwithblack.ga4.read；Google Analytics grant 的實際 scope 與 property 存取權另行核對
+5. 使用已確認屬於本次使用者且已授權的帳戶完成 OAuth 往返、property 列表與各報表實測，轉換成功路徑依 Google 實際 alpha 資格記錄
 
-## 官方依據
-
-- https://developers.google.com/analytics/devguides/MCP?hl=zh-tw
-- https://developers.google.com/analytics/devguides/reporting/data/v1/conversions-api-basics?hl=zh-tw
-- Analytics Data API v1alpha/v1beta 及 Analytics Admin API v1alpha/v1beta 公開 discovery 定義。
-
-主要實作：server/ga4Contracts.ts、ga4Repository.ts、ga4Google.ts、
-ga4ReadService.ts、ga4Runtime.ts、ga4Routes.ts、ga4ConnectionTicket.ts；
-MCP 的 src/ga4、src/oauth、src/mcp 及 GA4 marketing 資料來源指引。
+正式 Google、caller 設定與 schema 套用仍待部署階段讀回；現有測試的 Google 回應為合成資料

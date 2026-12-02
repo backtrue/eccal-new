@@ -200,25 +200,34 @@ export class SecureTokenService {
       });
       console.log(`✅ Token ${action} in DB (encrypted) for user ${userId} provider ${provider}`);
     } catch (error) {
-      console.error(`❌ Failed to persist token to DB for user ${userId} provider ${provider}:`, error);
-      if (provider === 'google') {
+      if (provider === 'google_analytics') console.error('GA4_CREDENTIAL_SAVE_FAILED');
+      else console.error(`❌ Failed to persist token to DB for user ${userId} provider ${provider}:`, error);
+      if (provider === 'google' || provider === 'google_analytics') {
         if (previousToken) {
           this.tokenCache.set(cacheKey, previousToken);
         } else {
           this.tokenCache.delete(cacheKey);
         }
-        throw error;
+        throw provider === 'google_analytics' ? new Error('GA4_CREDENTIAL_SAVE_FAILED') : error;
       }
-      // 保留既有 Facebook/Google Analytics 的快取失敗語意。
+      // Facebook 沿用既有快取儲存流程。
     }
 
     console.log(`✅ Token securely stored for user ${userId} provider ${provider}`);
   }
 
   /**
-   * 獲取 OAuth token - 先從內存快取獲取，失敗則從數據庫恢復（解密）
+   * GA4 從加密持久層讀取；其他來源依序讀取快取與資料庫
    */
   async getToken(userId: string, provider: 'google' | 'facebook' | 'google_analytics'): Promise<TokenData | null> {
+    if (provider === 'google_analytics') {
+      try {
+        return await this.getPersistedAnalyticsToken(userId, provider);
+      } catch (error) {
+        throw new Error(error instanceof Error && error.message === 'GA4_CREDENTIAL_INVALID'
+          ? 'GA4_CREDENTIAL_INVALID' : 'GA4_CREDENTIAL_READ_FAILED');
+      }
+    }
     const cacheKey = `${provider}_${userId}`;
     
     // 1. 先從內存快取獲取
@@ -288,12 +297,13 @@ export class SecureTokenService {
       await this.persistence.deleteToken(userId, provider);
       console.log(`🗑️ Token deleted from DB for user ${userId} provider ${provider}`);
     } catch (error) {
-      console.error(`❌ Failed to delete token from DB for user ${userId} provider ${provider}:`, error);
-      if (provider === 'google') {
+      if (provider === 'google_analytics') console.error('GA4_CREDENTIAL_DELETE_FAILED');
+      else console.error(`❌ Failed to delete token from DB for user ${userId} provider ${provider}:`, error);
+      if (provider === 'google' || provider === 'google_analytics') {
         if (previousToken) {
           this.tokenCache.set(cacheKey, previousToken);
         }
-        throw error;
+        throw provider === 'google_analytics' ? new Error('GA4_CREDENTIAL_DELETE_FAILED') : error;
       }
     }
 

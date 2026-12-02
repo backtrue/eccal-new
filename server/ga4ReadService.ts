@@ -47,7 +47,7 @@ export function validateGa4Report(op: Ga4Operation, value: unknown): Record<stri
       value.metrics.some((m: unknown) => !record(m) || typeof m.name !== "string" || !m.name)) {
     throw new Ga4Error("GA4_INVALID_QUERY", 400);
   }
-  if (op === "run-conversions-report") {
+  if (op === "run-conversions-report" && value.conversionSpec !== undefined) {
     if (!record(value.conversionSpec) || Object.keys(value.conversionSpec).some(k =>
       !["conversionActions", "attributionModel"].includes(k))) throw new Ga4Error("GA4_INVALID_QUERY", 400);
     const { conversionActions, attributionModel } = value.conversionSpec;
@@ -149,6 +149,14 @@ export function createGa4ReadService(d: { repository: Ga4Repository; google: Goo
   const status = async (userId: string, deadline: Ga4Query["deadline"]) => {
     assertGa4Deadline(deadline);
     const result = await d.repository.locked(userId, async session => {
+      if (session.connection.status === "active") {
+        try { d.repository.decrypt(session.connection); }
+        catch (error) {
+          if (!(error instanceof Ga4Error) || error.code !== "GA4_CREDENTIAL_INVALID") throw error;
+          await session.invalidate("reauthorization_required");
+        }
+        return STATUS_FIELDS(session.connection);
+      }
       if (session.connection.status !== "disconnected") return STATUS_FIELDS(session.connection);
       try {
         const source = await d.readSource(userId, session.connection.provider);

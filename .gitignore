@@ -44,6 +44,7 @@ backups/
 !migrations/0001_gtm_read_v1.sql
 !migrations/0004_voice_quotas.sql
 !migrations/0005_voice_login.sql
+!migrations/0006_ga4_native_read.sql
 *.csv
 database_backups/
 *.tar.gz
