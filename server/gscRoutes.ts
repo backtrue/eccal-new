@@ -1168,7 +1168,7 @@ export function createGscRouter(
       assertResultIdentity(result, input);
       return result;
     },
-    ["dataState", "dimensions", "filters", "rowLimit", "searchType", "startRow"],
+    ["dataState", "dimensions", "filters", "rowLimit", "searchType", "scope", "startRow"],
   ));
 
   api.post("/internal/compare-periods", internalOperation(
@@ -1179,7 +1179,7 @@ export function createGscRouter(
       assertResultIdentity(result, input);
       return result;
     },
-    ["dataState", "dimensions", "filters", "rowLimit", "searchType", "startRow"],
+    ["dataState", "dimensions", "filters", "rowLimit", "searchType", "scope", "startRow"],
   ));
 
   api.post("/internal/inspect-url", internalOperation(

@@ -851,12 +851,13 @@ test("all five fixed data operations use exact routes and return caller-checkabl
     ["list-sites", {}],
     ["search-analytics", {
       siteUrl: "sc-domain:example.com", startDate: "2026-01-01", endDate: "2026-01-07",
-      dimensions: ["query"], rowLimit: 100,
+      dimensions: ["page"], rowLimit: 100, scope: "generativeAi",
     }],
     ["compare-periods", {
       siteUrl: "sc-domain:example.com",
       periodA: { startDate: "2025-12-18", endDate: "2025-12-24" },
       periodB: { startDate: "2026-01-01", endDate: "2026-01-07" },
+      scope: "generativeAi",
     }],
     ["inspect-url", {
       siteUrl: "https://example.com/", inspectionUrl: "https://example.com/page",
@@ -877,6 +878,8 @@ test("all five fixed data operations use exact routes and return caller-checkabl
       assert.equal(body.generation, 0, path);
     }
     assert.equal(calls.query.length, 5);
+    assert.equal(calls.query[1].scope, "generativeAi");
+    assert.equal(calls.query[2].scope, "generativeAi");
   } finally {
     await server.close();
   }

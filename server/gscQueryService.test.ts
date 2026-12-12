@@ -1177,3 +1177,24 @@ test("repeated reads refresh and fetch properties again instead of using shared 
   assert.equal(fixture.requests.length, 2);
   assert.equal(fixture.eligibilityInputs.length, 2);
 });
+
+
+test("generative AI queries send scope for search and both comparison periods", async () => {
+  const fixture = harness({ target: async () => ({ status: 200, body: { rows: [] } }) });
+  const result = await fixture.service.searchAnalytics(searchInput({ scope: "generativeAi", searchType: "webMultimodal", dimensions: ["page"] }));
+  assert.equal(requestBody(fixture.requests[1]).scope, "generativeAi");
+  assert.equal(requestBody(fixture.requests[1]).type, "webMultimodal");
+  assert.equal(result.query.scope, "generativeAi");
+  const compared = await fixture.service.comparePeriods(compareInput({ scope: "generativeAi", searchType: "discover", dimensions: ["page"] }));
+  assert.equal(requestBody(fixture.requests[3]).scope, "generativeAi");
+  assert.equal(requestBody(fixture.requests[5]).scope, "generativeAi");
+  assert.equal(compared.query.scope, "generativeAi");
+});
+
+test("generative AI queries reject unsupported query breakdowns and search types", async () => {
+  for (const options of [{ dimensions: ["query"] }, { searchType: "image" }, { searchType: "discover", dimensions: ["device"] }, { filters: [{ dimension: "query", operator: "equals", expression: "x" }] }]) {
+    const fixture = harness({ target: async () => ({ status: 200, body: {} }) });
+    await assert.rejects(fixture.service.searchAnalytics(searchInput({ scope: "generativeAi", ...options })), (error: unknown) => error instanceof GscQueryError && error.code === "GSC_QUERY_INVALID_INPUT");
+    assert.equal(fixture.requests.length, 0);
+  }
+});

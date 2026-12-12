@@ -65,6 +65,7 @@ export type GscSearchFilterOperator =
 
 export type GscSearchType =
   | "web"
+  | "webMultimodal"
   | "image"
   | "video"
   | "news"
@@ -106,6 +107,7 @@ export type GscSearchAnalyticsInput = GscQueryBaseInput &
     dimensions?: readonly GscSearchDimension[];
     filters?: readonly GscSearchFilter[];
     searchType?: GscSearchType;
+    scope?: "overall" | "generativeAi";
     dataState?: GscDataState;
     rowLimit?: number;
     startRow?: number;
@@ -119,6 +121,7 @@ export type GscComparePeriodsInput = GscQueryBaseInput &
     dimensions?: readonly GscSearchDimension[];
     filters?: readonly GscSearchFilter[];
     searchType?: GscSearchType;
+    scope?: "overall" | "generativeAi";
     dataState?: GscDataState;
     rowLimit?: number;
     startRow?: number;
@@ -253,6 +256,7 @@ type NormalizedSearchQuery = Readonly<{
   dimensions: readonly GscSearchDimension[];
   filters: readonly GscSearchFilter[];
   searchType: GscSearchType;
+  scope?: "overall" | "generativeAi";
   dataState: GscDataState;
   rowLimit: number;
   startRow: number;
@@ -359,6 +363,7 @@ const FILTER_OPERATORS = new Set<GscSearchFilterOperator>([
 ]);
 const SEARCH_TYPES = new Set<GscSearchType>([
   "web",
+  "webMultimodal",
   "image",
   "video",
   "news",
@@ -372,6 +377,7 @@ function normalizeSearchQuery(input: {
   dimensions?: unknown;
   filters?: unknown;
   searchType?: unknown;
+  scope?: unknown;
   dataState?: unknown;
   rowLimit?: unknown;
   startRow?: unknown;
@@ -410,12 +416,15 @@ function normalizeSearchQuery(input: {
     });
   });
   const searchType = input.searchType ?? "web";
+  const scope = input.scope;
   const dataState = input.dataState ?? "final";
   const rowLimit = input.rowLimit ?? 100;
   const startRow = input.startRow ?? 0;
   if (
     typeof searchType !== "string" ||
     !SEARCH_TYPES.has(searchType as GscSearchType) ||
+    (scope !== undefined && scope !== "overall" && scope !== "generativeAi") ||
+    (scope === "generativeAi" && (!["web", "webMultimodal", "discover"].includes(searchType) || dimensions.some((d) => !["date", "page", "country", "device"].includes(d)) || filters.some((f) => !["page", "country", "device"].includes(f.dimension)) || (searchType === "discover" && (dimensions.includes("device") || filters.some((f) => f.dimension === "device"))))) ||
     (dataState !== "final" && dataState !== "all") ||
     typeof rowLimit !== "number" ||
     !Number.isSafeInteger(rowLimit) ||
@@ -433,6 +442,7 @@ function normalizeSearchQuery(input: {
     dimensions: Object.freeze(dimensions),
     filters: Object.freeze(filters),
     searchType: searchType as GscSearchType,
+    ...(scope === undefined ? {} : { scope }),
     dataState: dataState as GscDataState,
     rowLimit,
     startRow,
@@ -1012,6 +1022,7 @@ export function createGscQueryService(
       endDate: query.endDate,
       dimensions: query.dimensions,
       type: query.searchType,
+      ...(query.scope === undefined ? {} : { scope: query.scope }),
       dataState: query.dataState,
       rowLimit: query.rowLimit,
       startRow: query.startRow,
@@ -1109,6 +1120,7 @@ export function createGscQueryService(
       dimensions: input.dimensions,
       filters: input.filters,
       searchType: input.searchType,
+      scope: input.scope,
       dataState: input.dataState,
       rowLimit: input.rowLimit,
       startRow: input.startRow,
